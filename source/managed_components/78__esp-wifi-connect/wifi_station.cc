@@ -88,6 +88,10 @@ void WifiStation::Stop() {
     // Reset was_connected_ flag to prevent stale state from affecting subsequent sessions
     was_connected_ = false;
 
+    // 清空连接队列：换网络 / 重配网时，上一次遗留的候选 AP 会排在队列前面，
+    // 导致 StartConnect() 又连回旧网络（用户看到"换网络后仍连旧网"）。
+    connect_queue_.clear();
+
     // Clear connected bit
     xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
     
@@ -182,9 +186,20 @@ void WifiStation::StartScan() {
         channels = SsidManager::GetInstance().GetSavedChannels();
     }
 
-    if (channels.empty()) {
+    // 有信道未知（channel==0）的已保存网络时，必须全信道扫描。
+    // 新添加的网络在连上之前 channel 一直是 0，若只扫"已知信道"集合，
+    // 新网络所在信道不在其中 → 永远扫不到 → 连回旧网。
+    bool has_unknown_channel = false;
+    for (const auto& item : SsidManager::GetInstance().GetSsidList()) {
+        if (item.channel == 0) {
+            has_unknown_channel = true;
+            break;
+        }
+    }
+
+    if (channels.empty() || has_unknown_channel) {
         last_scan_used_saved_channels_ = false;
-        ESP_LOGI(TAG, "Scanning all channels");
+        ESP_LOGI(TAG, "Scanning all channels (unknown-channel SSID present)");
         esp_wifi_scan_start(nullptr, false);
         return;
     }
@@ -260,12 +275,38 @@ void WifiStation::HandleScanResult() {
     }
     free(ap_records);
 
+    // 默认网络优先：ssid_list_ 第一个 = 最近添加 / 用户选中的网络。
+    // 原来队列纯按 RSSI 排，换网络后信号更强的旧网会排到前面被优先连接，
+    // 用户就会看到"新网络保存了却仍连旧网"。把默认网络提到队首，其余保持 RSSI 顺序。
+    if (!connect_queue_.empty() && !ssid_list.empty()) {
+        const std::string& preferred = ssid_list.front().ssid;
+        auto it = std::find_if(connect_queue_.begin(), connect_queue_.end(),
+                               [&preferred](const WifiApRecord& r) { return r.ssid == preferred; });
+        if (it != connect_queue_.end() && it != connect_queue_.begin()) {
+            std::rotate(connect_queue_.begin(), it, it + 1);
+        }
+    }
+
     if (connect_queue_.empty()) {
         if (last_scan_used_saved_channels_) {
             ESP_LOGI(TAG, "No AP on saved channels, starting full scan");
             use_saved_channels_scan_ = false;
             last_scan_used_saved_channels_ = false;
             StartScan();
+            return;
+        }
+        // 扫描结果里没匹配到已保存的 SSID（隐藏网络 / 扫描漏报 / 路由器刚重启）
+        // 时，仍然用保存的凭据直连一次，不要只等下一轮扫描——否则用户会看到
+        // 密码已保存但设备一直留在配网模式。
+        if (!ssid_list.empty()) {
+            WifiApRecord direct{};
+            direct.ssid = ssid_list.front().ssid;
+            direct.password = ssid_list.front().password;
+            direct.channel = 0;  // 全信道扫描连接
+            direct.authmode = WIFI_AUTH_WPA2_PSK;
+            ESP_LOGI(TAG, "No scanned match, trying direct connect to %s", direct.ssid.c_str());
+            connect_queue_.push_back(direct);
+            StartConnect();
             return;
         }
         ESP_LOGI(TAG, "No AP found, next scan in %d seconds", scan_current_interval_microseconds_ / 1000 / 1000);

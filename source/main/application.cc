@@ -15,6 +15,7 @@
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <model_path.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <cstring>
@@ -70,6 +71,28 @@ void Application::Initialize() {
     display->SetChatMessage("system", SystemInfo::GetUserAgent().c_str());
 
     // Setup the audio service
+    // 语音唤醒：从 assets 分区提前加载 WakeNet9s「你好小智」模型。
+    // 必须在 audio_service_.Initialize() 之前 SetModelsList——否则引擎初始化时
+    // models_list 为空，LiteAudioEngine 会误判为无唤醒词，且后续 SetModelsList 会被忽略。
+    // 模型本身已随 generated_assets.bin 烧在 assets 分区，不占主程序体积。
+#if CONFIG_USE_ESP_WAKE_WORD && CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    {
+        auto& assets = Assets::GetInstance();
+        void* model_ptr = nullptr;
+        size_t model_size = 0;
+        if (assets.partition_valid() && assets.GetAssetData("srmodels.bin", model_ptr, model_size)) {
+            srmodel_list_t* models = srmodel_load(static_cast<uint8_t*>(model_ptr));
+            if (models != nullptr) {
+                audio_service_.SetModelsList(models);
+                ESP_LOGI(TAG, "Loaded WakeNet models from assets: %d", models->num);
+            } else {
+                ESP_LOGW(TAG, "Failed to load WakeNet models from assets");
+            }
+        } else {
+            ESP_LOGW(TAG, "assets partition not valid, wake word unavailable");
+        }
+    }
+#endif
     auto codec = board.GetAudioCodec();
     audio_service_.Initialize(codec);
     audio_service_.Start();

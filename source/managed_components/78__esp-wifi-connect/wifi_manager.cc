@@ -6,6 +6,7 @@
 #include "wifi_station.h"
 #include "wifi_configuration_ap.h"
 
+#include <cstring>
 #include <esp_log.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
@@ -295,6 +296,20 @@ std::string WifiManager::GetApWebUrl() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!config_mode_active_ || !config_ap_) return "";
     return config_ap_->GetWebServerUrl();
+}
+
+std::vector<WifiManager::ApInfo> WifiManager::GetConfigApScanResults() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<ApInfo> out;
+    if (!config_mode_active_ || !config_ap_) return out;
+    for (const auto& ap : config_ap_->GetAccessPoints()) {
+        ApInfo info;
+        info.ssid.assign(reinterpret_cast<const char*>(ap.ssid),
+                         strnlen(reinterpret_cast<const char*>(ap.ssid), sizeof(ap.ssid)));
+        info.rssi = ap.rssi;
+        out.push_back(info);
+    }
+    return out;
 }
 
 // ==================== Power ====================

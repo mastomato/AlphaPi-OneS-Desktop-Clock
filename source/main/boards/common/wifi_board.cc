@@ -142,7 +142,10 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
         case NetworkEvent::WifiConfigModeExit:
             ESP_LOGI(TAG, "WiFi config mode exited");
             in_config_mode_ = false;
-            // Try to connect with the new credentials
+            // 保持 WifiConfiguring 直到真正联网：HandleNetworkConnectedEvent
+            // 只在该状态（或 Starting）下启动激活流程。提前切到 Idle 会让设备
+            // 连上 WiFi 后跳过激活、协议不初始化。
+            // 若连接失败，OnWifiConnectTimeout 会重新进入配网模式。
             TryWifiConnect();
             break;
         default:

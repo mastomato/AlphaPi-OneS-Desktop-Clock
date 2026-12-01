@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <vector>
 #include <strings.h>
 #include <sys/time.h>
 
@@ -567,23 +568,35 @@ bool GeoLocate(char* city, size_t city_n, char* lat, size_t lat_n, char* lon, si
 const char kHtmlHead[] = R"HTML(<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AlphaPi One S 设置</title><style>
-body{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:#0E1420;color:#E6EEF7;margin:0 auto;padding:18px;max-width:520px}
-h1{font-size:20px;color:#8FE3F0;margin:0 0 4px}
-h2{font-size:16px;color:#FFD27A;margin:0 0 8px}
-.small{color:#7186A0;font-size:13px;line-height:1.7}
-.card{background:#16203A;border-radius:12px;padding:16px;margin:14px 0}
-label{display:block;margin:12px 0 5px;font-size:14px}
-input,select{width:100%;box-sizing:border-box;padding:9px;border:1px solid #34465F;border-radius:8px;background:#0E1420;color:#E6EEF7;font-size:15px}
-button,.btn{display:inline-block;margin-top:16px;padding:10px 18px;border:0;border-radius:8px;background:#8FE3F0;color:#0E1420;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none}
-.btn2{background:#243352;color:#8FE3F0;margin-left:8px;margin-top:10px}
-code{color:#FFD27A}.err{color:#FF9A8B}.ok{color:#9BE59B}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:#0e1420;color:#93aac6;margin:0 auto;padding:26px 18px 50px;max-width:520px}
+small{color:#7186a0;letter-spacing:2px}h1{font-size:24px;color:#f5f7ff;margin:0 0 6px;font-weight:500}
+h2{font-size:16px;color:#ffd27a;margin:0 0 8px}
+.small{color:#7186a0;font-size:13px;line-height:1.7}
+.card{background:#16233a;border-radius:14px;padding:18px;margin-top:18px}
+nav{display:flex;gap:6px;margin-top:20px;flex-wrap:wrap}
+nav button{flex:1;min-width:76px;background:#1b2b46;color:#93aac6;font-size:13px;border:0;border-radius:10px;padding:11px 6px;cursor:pointer}
+nav button.active{background:#8fe3f0;color:#0e1420;font-weight:500}
+label{display:block;margin:12px 0 5px;font-size:14px;color:#8fe3f0}
+input,select{width:100%;box-sizing:border-box;padding:9px;border:1px solid #2a3c5a;border-radius:8px;background:#0e1420;color:#f5f7ff;font-size:15px}
+button,.btn{display:inline-block;margin-top:16px;padding:10px 18px;border:0;border-radius:8px;background:#8fe3f0;color:#0e1420;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none}
+.btn2{background:#1b2b46;color:#8fe3f0;margin-left:8px;margin-top:10px}
+code{color:#ffd27a}.err{color:#ff9a8a}.ok{color:#9be59b}
 .aps{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.ap{padding:6px 10px;border:1px solid #34465F;border-radius:7px;background:#0E1420;color:#B8C4D6;font-size:13px;cursor:pointer}
-.ap:hover{border-color:#8FE3F0;color:#8FE3F0}
-.pill{display:inline-block;padding:2px 8px;border-radius:6px;background:#243352;color:#8FE3F0;font-size:12px}
+.aprow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.scanbtn{margin:0;padding:7px 12px;border:1px solid #8fe3f0;border-radius:8px;background:#1b2b46;color:#8fe3f0;font-size:13px;font-weight:400;cursor:pointer;white-space:nowrap}
+.scanbtn:disabled{opacity:.6;cursor:wait}
+.ap{padding:6px 10px;border:1px solid #2a3c5a;border-radius:7px;background:#0e1420;color:#b8c4d6;font-size:13px;cursor:pointer}
+.ap:hover{border-color:#8fe3f0;color:#8fe3f0}
+.pill{display:inline-block;padding:2px 8px;border-radius:6px;background:#1b2b46;color:#8fe3f0;font-size:12px}
+[hidden]{display:none!important}
 </style></head><body>
-<h1>AlphaPi One S 设置</h1>
+<small>ALPHAPI · ONE S DESKTOP</small><h1>AlphaPi One S 设置</h1>
 <div class="small">Wi-Fi 配网 · 天气位置 · 网络收音机 —— 全部在这一个页面；配网只需一次，小智与收音机共用，重启后仍然生效</div>
+<nav>
+<button type="button" class="tab active" data-panel="tab-wifi">Wi-Fi</button>
+<button type="button" class="tab" data-panel="tab-weather">天气</button>
+<button type="button" class="tab" data-panel="tab-radio">收音机</button>
+</nav>
 )HTML";
 
 const char kHtmlTail[] = R"HTML(<div class="small">
@@ -596,20 +609,29 @@ IP 提示会自动消失。以后忘了设备 IP，可点下面按钮让屏幕�
 <p>数据源 open-meteo.com（免密钥）；「按公网 IP 自动定位」用 ip-api.com，
 国内网络可能不可用，失败时手动选城市即可。</p>
 </div><script>
+document.querySelectorAll('nav .tab').forEach(function(b){b.addEventListener('click',function(){
+ document.querySelectorAll('nav .tab').forEach(function(x){x.classList.toggle('active',x===b)});
+ document.querySelectorAll('section[id^=tab-]').forEach(function(s){s.hidden=s.id!==b.dataset.panel});
+});});
 function pick(s){var o=s.options[s.selectedIndex];if(!o||!o.dataset.lat)return;
 document.getElementById('lat').value=o.dataset.lat;
 document.getElementById('lon').value=o.dataset.lon;
 document.getElementById('label').value=o.dataset.name;}
 function fillAp(s){document.getElementById('ssid').value=s;}
-fetch('/wifi/scan').then(function(r){return r.json()}).then(function(d){
+function scanWifi(btn){
  var box=document.getElementById('aps'); if(!box)return;
- var list=(d&&d.aps)||[];
- if(!list.length){box.textContent='未扫描到网络，可手动输入 SSID';return;}
- box.innerHTML='';
- list.forEach(function(a){var b=document.createElement('button');b.type='button';b.className='ap';
- b.textContent=a.ssid+' ('+a.rssi+'dBm)';b.onclick=function(){fillAp(a.ssid)};box.appendChild(b);});
-}).catch(function(){var box=document.getElementById('aps');
- if(box)box.textContent='扫描暂不可用，可手动输入 SSID';});
+ if(btn){btn.disabled=true;btn.textContent='扫描中…';}
+ box.textContent='正在扫描…';
+ fetch('/wifi/scan').then(function(r){return r.json()}).then(function(d){
+  var list=(d&&d.aps)||[];
+  if(!list.length){box.textContent='未扫描到网络，可手动输入 SSID';return;}
+  box.innerHTML='';
+  list.forEach(function(a){var b=document.createElement('button');b.type='button';b.className='ap';
+  b.textContent=a.ssid+' ('+a.rssi+'dBm)';b.onclick=function(){fillAp(a.ssid)};box.appendChild(b);});
+ }).catch(function(){box.textContent='扫描暂不可用，可手动输入 SSID';})
+ .then(function(){if(btn){btn.disabled=false;btn.textContent='扫描附近 Wi-Fi';}});
+}
+scanWifi(null);
 </script></body></html>)HTML";
 
 esp_err_t RootHandler(httpd_req_t* req) {
@@ -645,7 +667,7 @@ esp_err_t RootHandler(httpd_req_t* req) {
     HtmlEscape(cur_ssid.c_str(), esc_cur, sizeof(esc_cur));
     HtmlEscape(ap_ssid.c_str(), esc_ap, sizeof(esc_ap));
 
-    httpd_resp_sendstr_chunk(req, "<div class=\"card\"><h2>① Wi-Fi 配网</h2>");
+    httpd_resp_sendstr_chunk(req, "<section id=\"tab-wifi\"><div class=\"card\"><h2>① Wi-Fi 配网</h2>");
     if (ap_mode) {
         std::snprintf(buf, sizeof(buf),
                       "<div class=\"small\"><span class=\"pill\">配网模式</span> 设备热点 <b>%s</b><br>"
@@ -685,7 +707,8 @@ esp_err_t RootHandler(httpd_req_t* req) {
     }
 
     httpd_resp_sendstr_chunk(req,
-        "<div class=\"small\" style=\"margin-top:10px\">附近网络（点击填入 SSID）</div>"
+        "<div class=\"aprow\"><div class=\"small\">附近网络（点击填入 SSID）</div>"
+        "<button type=\"button\" class=\"scanbtn\" id=\"scanbtn\" onclick=\"scanWifi(this)\">扫描附近 Wi-Fi</button></div>"
         "<div class=\"aps\" id=\"aps\">正在扫描…</div>"
         "<form method=\"post\" action=\"/wifi/save\">"
         "<label>Wi-Fi 名称 SSID</label><input name=\"ssid\" id=\"ssid\" maxlength=\"32\" required "
@@ -695,10 +718,11 @@ esp_err_t RootHandler(httpd_req_t* req) {
         "<button type=\"submit\">保存并连接</button></form>");
 
     httpd_resp_sendstr_chunk(req, ap_mode
-        ? "<a class=\"btn btn2\" href=\"/wifi/mode?enter=0\">退出配网模式并重新联网</a></div>"
-        : "<a class=\"btn btn2\" href=\"/wifi/mode?enter=1\">进入配网模式（开热点）</a></div>");
+        ? "<a class=\"btn btn2\" href=\"/wifi/mode?enter=0\">退出配网模式并重新联网</a></div></section>"
+        : "<a class=\"btn btn2\" href=\"/wifi/mode?enter=1\">进入配网模式（开热点）</a></div></section>");
 
     /* ===== ② 天气位置设置 ===== */
+    httpd_resp_sendstr_chunk(req, "<section id=\"tab-weather\" hidden>");
     std::snprintf(buf, sizeof(buf),
                   "<div class=\"card\"><h2>② 天气位置设置</h2>"
                   "<p>当前位置：<b>%s</b> &nbsp; 纬度 %s / 经度 %s</p>"
@@ -734,11 +758,12 @@ esp_err_t RootHandler(httpd_req_t* req) {
                   "<label>屏幕显示名称（建议用列表内城市，字库只含常用汉字）</label>"
                   "<input name=\"label\" id=\"label\" maxlength=\"24\" value=\"%s\">"
                   "<button type=\"submit\">保存并立即刷新天气</button></form>"
-                  "<a class=\"btn btn2\" href=\"/geo\">按公网 IP 自动定位</a></div>",
+                  "<a class=\"btn btn2\" href=\"/geo\">按公网 IP 自动定位</a></div></section>",
                   loc.lat, loc.lon, loc.city);
     httpd_resp_sendstr_chunk(req, buf);
 
     /* ===== ③ 收音机（配网已共享；此处展示状态与后台入口） ===== */
+    httpd_resp_sendstr_chunk(req, "<section id=\"tab-radio\" hidden>");
     {
         // 小智配网时已把默认凭据同步到收音机的 alphapi_radio namespace，
         // 因此收音机槽开机即可联网，无需再配一次。这里读取该 namespace 让页面显示状态。
@@ -760,6 +785,7 @@ esp_err_t RootHandler(httpd_req_t* req) {
                       radio_wifi_ready ? resc : "尚未同步（请先在上方保存一次 Wi-Fi）");
         httpd_resp_sendstr_chunk(req, buf);
     }
+    httpd_resp_sendstr_chunk(req, "</section>");
 
     httpd_resp_sendstr_chunk(req, kHtmlTail);
     httpd_resp_sendstr_chunk(req, nullptr);   // 结束 chunked 响应
@@ -821,36 +847,67 @@ esp_err_t ShowIpHandler(httpd_req_t* req) {
 
 /* ---------------- Wi-Fi 配网接口（统一页面用） ---------------- */
 
+namespace {
+struct CachedAp {
+    std::string ssid;
+    int rssi;
+};
+std::vector<CachedAp> g_cached_aps;
+int64_t g_cache_time_us = 0;
+}  // namespace
+
 esp_err_t WifiScanHandler(httpd_req_t* req) {
-    constexpr uint16_t kMaxAps = 16;
-    wifi_ap_record_t aps[kMaxAps] = {};
-    uint16_t count = kMaxAps;
-    esp_err_t err = esp_wifi_scan_start(nullptr, true);
-    if (err == ESP_OK) {
-        err = esp_wifi_scan_get_ap_records(&count, aps);
+    std::vector<CachedAp> list;
+    auto& wifi = WifiManager::GetInstance();
+
+    // 配网 AP 模式下，配网组件自己每 10 秒扫描一次并缓存结果。直接读缓存，
+    // 避免这里再发起阻塞扫描与之撞车（旧版撞车时返回空列表，看起来像“扫不到 WiFi”）。
+    if (wifi.IsConfigMode()) {
+        for (const auto& ap : wifi.GetConfigApScanResults()) {
+            if (!ap.ssid.empty()) list.push_back({ap.ssid, ap.rssi});
+        }
     }
-    if (err != ESP_OK) {
-        // AP 模式下组件自己也在周期扫描，撞车时给空列表，前端会提示手动输入
-        ESP_LOGW(kTag, "wifi scan unavailable: %s", esp_err_to_name(err));
-        count = 0;
+
+    const int64_t now = esp_timer_get_time();
+    if (list.empty() && now - g_cache_time_us < 15LL * 1000 * 1000) {
+        list = g_cached_aps;
     }
+
+    if (list.empty()) {
+        // STA 模式下（或 AP 缓存尚未就绪）才真正扫一次，并缓存 15 秒。
+        constexpr uint16_t kMaxAps = 16;
+        wifi_ap_record_t aps[kMaxAps] = {};
+        uint16_t count = kMaxAps;
+        esp_err_t err = esp_wifi_scan_start(nullptr, true);
+        if (err == ESP_OK) err = esp_wifi_scan_get_ap_records(&count, aps);
+        if (err == ESP_OK) {
+            g_cached_aps.clear();
+            for (uint16_t i = 0; i < count; ++i) {
+                if (aps[i].ssid[0] == '\0') continue;
+                char raw[33] = {};
+                std::memcpy(raw, aps[i].ssid, 32);
+                g_cached_aps.push_back({std::string(raw), static_cast<int>(aps[i].rssi)});
+            }
+            g_cache_time_us = now;
+            list = g_cached_aps;
+        } else {
+            ESP_LOGW(kTag, "wifi scan unavailable: %s", esp_err_to_name(err));
+        }
+    }
+
+    std::sort(list.begin(), list.end(),
+              [](const CachedAp& a, const CachedAp& b) { return a.rssi > b.rssi; });
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Connection", "close");
-    httpd_resp_sendstr_chunk(req, "{\"aps\":[");
+    httpd_resp_sendstr_chunk(req, "{\"support_5g\":false,\"aps\":[");
     bool first = true;
-    for (uint16_t i = 0; i < count; ++i) {
-        if (aps[i].ssid[0] == '\0') {
-            continue;
-        }
-        char raw[34] = {};
-        std::memcpy(raw, aps[i].ssid, sizeof(raw) - 1);
-        raw[sizeof(raw) - 1] = '\0';   // 32 字节满的 SSID 不保证有 NUL
-        char ssid[132] = {};
-        JsonEscape(raw, ssid, sizeof(ssid));
+    for (const auto& ap : list) {
+        char escaped[132] = {};
+        JsonEscape(ap.ssid.c_str(), escaped, sizeof(escaped));
         char item[192];
         std::snprintf(item, sizeof(item), "%s{\"ssid\":\"%s\",\"rssi\":%d}",
-                      first ? "" : ",", ssid, static_cast<int>(aps[i].rssi));
+                      first ? "" : ",", escaped, ap.rssi);
         httpd_resp_sendstr_chunk(req, item);
         first = false;
     }

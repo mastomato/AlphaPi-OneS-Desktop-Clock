@@ -26,6 +26,7 @@
 #include <memory>
 #include <functional>
 #include <mutex>
+#include <vector>
 
 #include "wifi_station.h"
 
@@ -97,6 +98,15 @@ public:
     bool IsConfigMode() const;
     std::string GetApSsid() const;
     std::string GetApWebUrl() const;
+
+    // AlphaPi One S: the unified settings page uses this instead of starting
+    // its own blocking scan, which used to collide with the portal's periodic
+    // scan and leave the AP list empty.
+    struct ApInfo {
+        std::string ssid;
+        int rssi = 0;
+    };
+    std::vector<ApInfo> GetConfigApScanResults() const;
 
     // ==================== Power ====================
     

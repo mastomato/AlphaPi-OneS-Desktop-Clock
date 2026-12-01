@@ -22,18 +22,6 @@ bool LiteAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms, srmod
     should_have_wake_word_ = should_have_wake_word_ || models_list == nullptr;
 #endif
 
-#if CONFIG_WAKE_WORD_DISABLED
-    /* ===== ALPHAPI_WAKE_WORD_DISABLED_FIX (2026-10-06) =====
-     * 本移植版用【按键对话】，不做语音唤醒。
-     * 但 assets 分区里的 srmodels.bin 会让 should_have_wake_word_ 为真，
-     * 进而调用 EspWakeWord::Initialize() 失败 ⇒ LiteAudioEngine::Initialize() 失败
-     *   ⇒ InitializeAudioEngine() 失败 ⇒ EnableVoiceProcessing() 提前 return，事件位不置位
-     *   ⇒ AudioInputTask 永不运行 ⇒ ReadAudioData() 从不调用 ⇒ codec->EnableInput() 从不调用
-     *   ⇒ Read() 从不调用 ⇒ 麦克风一条数据都读不到（实测 EnableInput=0, req=0, rx=0）。
-     * 让引擎尊重 CONFIG_WAKE_WORD_DISABLED，跳过唤醒词即可让输入链路正常工作。
-     * 失败症状：扬声器正常（EnableOutput=1、calls=18、fail=0），但麦克风完全无声。*/
-    should_have_wake_word_ = false;
-#endif
 
     {
         std::lock_guard<std::mutex> lock(wake_word_mutex_);
