@@ -8,6 +8,40 @@
 
 ---
 
+## v16 增补 · 双镜像就地更新（2026-12-01）
+
+按用户要求不新建版本号，直接在 v16 包内替换 `xiaozhi.bin` 与 `radio.bin`（11-20 的两个镜像存入
+`extras/xiaozhi-v16-1120回滚.bin` 与 `extras/radio-v16-m2b回滚.bin`）。
+其余四段（bootloader / 分区表 / otadata / assets）不变，分区表仍是 v16 双 OTA 布局。
+已刷 v16 的设备升级只需单刷这两个 app（见 `firmware/v16/flash_update.bat`）。
+
+**xiaozhi.bin** — 2,144,720 B，md5 `ee1a7dc47060ea3d33566fae80fe5845`，
+`esptool image_info` = `Checksum valid` / `Validation hash valid`。
+
+- **换网络仍连旧网修复**（2026-12-01 二次更新）：新网络其实已写入 NVS，但连不上、看起来像"没保存"。
+  三处根因：`StartScan()` 只扫已保存网络信道（新网 channel=0 被跳过→扫不到）；`HandleScanResult()`
+  连接队列纯按 RSSI 排、忽略默认网络（信号强的旧网抢先）；`Stop()` 没清空连接队列（旧记录残留）。
+  分别改为：有 channel=0 的网络时全信道扫描、默认网络（列表首项）提到队首、Stop 时清空队列。
+- **配网修复**：`/wifi/scan` 不再用阻塞扫描与配网组件 AP 周期扫描撞车——AP 模式读组件缓存、
+  STA 模式自扫一次并缓存 15s；从 4合1 恢复时整包刷机先擦 NVS，避免旧凭据卡配网。
+- **统一深色设置页**：配网 / 天气定位 / 网络收音机三块内容改为参考 4合1 的深色配色与
+  tab 结构（`#0E1420/#FFD27A/#8FE3F0/#7186A0`），标题仍为「AlphaPi One S 设置」，
+  不照搬 4合1 的游戏页等内容；设置页新增「扫描附近 WiFi」按钮。
+- **语音唤醒（assets 分区）**：基于 esp-sr WakeNet，`CONFIG_USE_ESP_WAKE_WORD=y` 支持 ESP32-S2+PSRAM；
+  模型 `srmodels.bin` 从 assets 分区提前加载，主程序不含模型（体积未因模型增大）。
+
+**radio.bin** — 2,651,696 B，md5 `f0e18da34e60d0a486ab56d34b304d0c`，
+`esptool image_info` = `Checksum valid` / `Validation hash valid`。
+基于官方 2.3.2 完整源码重编（不再是二进制补丁）：
+
+- **本机睡眠定时**：电台列表页长按 D 进入定时菜单（B/C 调整、A 确认、D 取消），
+  主页常驻「定时 Xm」角标与倒计时，档位 0/15/30/45/60/90/120 分。
+- **网页添加电台**：电台列表下方常驻添加表单（原生 `/station/add`）。
+- **自定义排序**：网页序号输入框 + HTML5 拖动 + ▲▼，按 StationKey 持久化到 NVS `order`。
+- **定时字库修复**：原 10 号精简字库缺「睡眠定分整确认取消将后止闭减增」等字导致方块，
+  以 11 号库符号表重建 10 号全中文字库。
+- **配网页深色化** + 启动时 `esp_ota_mark_app_valid_cancel_rollback()` 防回滚弹回 ota_0。
+
 ## v16 增补 · xiaozhi.bin 就地更新（2026-11-20）
 
 按用户要求不新建版本号，直接在 v16 包内替换 `xiaozhi.bin`（原版存入 `extras/xiaozhi-v16原版回滚.bin`）。

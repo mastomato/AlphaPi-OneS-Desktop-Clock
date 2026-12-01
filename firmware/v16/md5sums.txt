@@ -3,9 +3,13 @@
 # v16 变化：radio.bin 换成 M2b 日期色版（原版见 extras/radio-v15-原版回滚.bin）
 # 2026-11-20 就地更新：xiaozhi.bin 换成统一深色+卡死修复+配网共享+三合一页+WiFi历史/会话恢复版
 #   （原 v14 镜像见 extras/xiaozhi-v16原版回滚.bin，md5 f9415214806b15e247a19b263b5e8ca9）
+# 2026-12-01 就地更新：xiaozhi.bin 换成配网修复+深色 tab 页+语音唤醒(assets 分区)版，
+#   radio.bin 换成三功能(本机睡眠定时/网页添加电台/自定义排序)+定时字库修复+网页深色版。
+#   11-20 的两个镜像见 extras/xiaozhi-v16-1120回滚.bin 与 extras/radio-v16-m2b回滚.bin。
+#   本轮 bootloader/分区表/otadata/assets 四段不变，可用 flash_update.bat 只升两个 app。
 ebaf808bf6e0c3475d26392aad00603f *bootloader.bin
 4fad1f9e5bdedad713be681825c1f2a9 *partition-table.bin
 84d04c9d6cc8ef35bf825d51a5277699 *ota_data_initial.bin
-e71295325b3aa8e18c79961291b01e72 *xiaozhi.bin
-027fb3ee01891b9818100a44ad773ce2 *radio.bin
+ee1a7dc47060ea3d33566fae80fe5845 *xiaozhi.bin
+f0e18da34e60d0a486ab56d34b304d0c *radio.bin
 c23298d3f2ec5a67022336ba07be9a80 *generated_assets.bin
