@@ -24,6 +24,7 @@ extern "C" void AlphapiStartAudioDiag(void);
 #include <freertos/task.h>
 
 #include "alphapi_weather.h"
+#include "desk_app.h"
 #include <wifi_manager.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
@@ -209,6 +210,13 @@ public:
          * 内部延迟 3 秒建 UI，等 LVGL 与 SetupUI 就绪；非空闲状态自动隐藏，不影响对话界面。
          */
         AlphapiIdleClockStart();
+        /* 桌面工具页（游戏 / 节拍器 / 倒计时 / 秒表 / 配网页）：从 4合1 移植。
+         * 主页按键 A/B/C/D 在这里分流，见 desk_app.h。
+         *
+         * 2026-12-03：不在这里 Start。desk 的两个任务占 10KB 内部 RAM + 一批 LVGL
+         * 对象，会把激活任务需要的 8KB 连续块挤掉，导致激活流程从不运行、
+         * protocol_ 永远为空（按 A 无反应的真正原因）。
+         * 改由 application.cc 在「激活完成」后调用 AlphapiDeskStart()。 */
         /* 天气：联网后拉一次，之后每 15 分钟一次（明文 HTTP，避开 TLS） */
         AlphapiWeatherStart();
 
@@ -453,29 +461,45 @@ private:
     }
 
     void InitializeButtons() {
-        // 双固件模式（本固件 = 小智），按键与别人那版双固件 README 对齐：
-        //   A 短按=对话（启动阶段=进配网）
-        //   A 长按 3 秒=进/出配网（toggle，配完网再长按一次即可切回主界面）
-        //   B/C 短按=音量减/加，D 短按=静音，D 长按=切到 ota_1 网络收音机并重启
-        // 为什么配网要在 A：原来 D 长按是配网，但 D 长按已用于切槽，必须把配网挪走。
-        // A 单独用 3 秒阈值（其余键仍是 config.h 的 1000ms），避免日常握持误触进 AP。
+        // 桌面层优先：主页 A/B/C/D 单击进小智/游戏/节拍器/计时，长按 A 进配网页；
+        // 工具页里按 4合1 的键位。desk::HandleKey 返回 true 表示这次按键已被消费，
+        // 只有它说"不是我的"（比如正在对话中、或主页长按 D）才走下面的原逻辑。
         constexpr uint16_t kConfigLongPressMs = 3000;
+
         button_a_ = new Button(BUTTON_A_GPIO, true, kConfigLongPressMs);
-        button_a_->OnClick([this]() { ToggleChatOrEnterWifiConfig(); });
-        button_a_->OnLongPress([this]() { ToggleWifiConfigMode(); });
+        button_a_->OnClick([this]() {
+            if (desk::HandleKey(0, 0)) return;
+            ToggleChatOrEnterWifiConfig();
+        });
+        button_a_->OnLongPress([this]() {
+            if (desk::HandleKey(0, 2)) return;
+            ToggleWifiConfigMode();
+        });
 
         button_b_ = new Button(BUTTON_B_GPIO, true, BUTTON_LONG_PRESS_MS);
-        button_b_->OnClick([this]() { AdjustVolume(-10); });
+        button_b_->OnClick([this]() {
+            if (desk::HandleKey(1, 0)) return;
+            AdjustVolume(-10);
+        });
+        button_b_->OnLongPress([]() { desk::HandleKey(1, 2); });
 
         button_c_ = new Button(BUTTON_C_GPIO, true, BUTTON_LONG_PRESS_MS);
-        button_c_->OnClick([this]() { AdjustVolume(+10); });
+        button_c_->OnClick([this]() {
+            if (desk::HandleKey(2, 0)) return;
+            AdjustVolume(+10);
+        });
+        button_c_->OnLongPress([]() { desk::HandleKey(2, 2); });
 
         button_d_ = new Button(BUTTON_D_GPIO, true, BUTTON_LONG_PRESS_MS);
         button_d_->OnClick([this]() {
+            if (desk::HandleKey(3, 0)) return;
             auto codec = GetAudioCodec();
             codec->SetOutputVolume(codec->output_volume() > 0 ? 0 : 70);
         });
-        button_d_->OnLongPress([]() { SwitchToRadioFirmware(); });
+        button_d_->OnLongPress([]() {
+            if (desk::HandleKey(3, 2)) return;
+            SwitchToRadioFirmware();
+        });
     }
 };
 

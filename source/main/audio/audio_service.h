@@ -145,6 +145,14 @@ public:
     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
     void PlaySound(const std::string_view& sound);
     bool ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples);
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    std::unique_lock<std::mutex> LockHalfDuplexAudio() {
+        half_duplex_writers_waiting_.fetch_add(1);
+        std::unique_lock<std::mutex> lock(half_duplex_audio_mutex_);
+        half_duplex_writers_waiting_.fetch_sub(1);
+        return lock;
+    }
+#endif
     void ResetDecoder();
     void SetModelsList(srmodel_list_t* models_list);
 
@@ -179,6 +187,10 @@ private:
     TaskHandle_t audio_output_task_handle_ = nullptr;
     TaskHandle_t opus_codec_task_handle_ = nullptr;
     std::mutex audio_queue_mutex_;
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    std::mutex half_duplex_audio_mutex_;
+    std::atomic<unsigned> half_duplex_writers_waiting_{0};
+#endif
     std::condition_variable audio_queue_cv_;
     // Testing records up to AUDIO_TESTING_MAX_DURATION_MS, then swaps into the
     // decode queue. Both queues must share this capacity so swap() is valid.

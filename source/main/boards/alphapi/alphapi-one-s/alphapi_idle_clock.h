@@ -15,6 +15,10 @@
  */
 void AlphapiIdleClockStart(void);
 
+/* 让时钟页立刻按「当前设备状态 + 桌面层是否占用屏幕」重算一次显隐。
+ * 桌面工具页（游戏/节拍器/计时/配网）退出时调用，省掉最多 1 秒的空白。 */
+void AlphapiIdleClockKick(void);
+
 /* 确保 SNTP 已启动，并立刻重发一次查询（不等 60 秒轮询）。
  * 用于"等待校时"的循环里：Wi-Fi 刚连上时首次查询很可能已经错过。 */
 void AlphapiSntpKick(void);

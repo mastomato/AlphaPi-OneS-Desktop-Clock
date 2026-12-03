@@ -17,6 +17,7 @@
 #include "alphapi_weather_icon.h"
 #include "application.h"
 #include "board.h"
+#include "desk_app.h"
 #include "display/display.h"
 
 /*
@@ -360,9 +361,10 @@ void SetVisible(bool visible) {
 }
 
 void TickCb(lv_timer_t* /*timer*/) {
-    const DeviceState state = Application::GetInstance().GetDeviceState();
     // 双固件布局下没有同进程内的电台页，收音机是 ota_1 里另一套固件
-    SetVisible(state == kDeviceStateIdle);
+    // 桌面工具页（游戏/节拍器/计时/配网）盖住屏幕时，时钟必须让位。
+    // 只要语音链路没占用（激活态/配网态也算空闲），时钟就应该显示。
+    SetVisible(!desk::VoiceBusy() && !desk::OverlayActive());
     if (g_visible) {
         UpdateText();
     }
@@ -573,6 +575,22 @@ void AlphapiEnsureValidTime(void) {
 void AlphapiSntpKick(void) {
     StartSntpOnce();
     esp_sntp_restart();
+}
+
+void AlphapiIdleClockKick(void) {
+    // 从按键任务调用：LVGL 互斥可重入，桌面层已持锁时再上一把也安全。
+    Display* display = Board::GetInstance().GetDisplay();
+    if (display == nullptr) {
+        return;
+    }
+    DisplayLockGuard lock(display);
+    if (!lock) {
+        return;
+    }
+    SetVisible(!desk::VoiceBusy() && !desk::OverlayActive());
+    if (g_visible) {
+        UpdateText();
+    }
 }
 
 void AlphapiIdleClockStart(void) {

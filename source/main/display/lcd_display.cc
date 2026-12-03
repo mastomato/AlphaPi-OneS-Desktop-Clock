@@ -156,6 +156,24 @@ SpiLcdDisplay::SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_h
     } else if (psram_size_mb >= 2) {
         lv_image_cache_resize(512 * 1024, true);
         ESP_LOGI(TAG, "Use 512KB of PSRAM for image cache");
+#if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
+        // 2MB PSRAM 机型：LVGL 内置池只有 LV_MEM_SIZE(默认 64KB)，板级桌面工具页
+        // （游戏/计时/万年历/配网）要一次建 100+ 个控件，实测会把池吃干，
+        // lv_obj_create 返回 NULL 后踩 ASSERT_NULL 直接重启。这里从 PSRAM 再借
+        // 一块给 LVGL，让工具页和原有界面都有余量。分配失败不影响启动。
+        const size_t extra = 96 * 1024;
+        void* pool = heap_caps_malloc(extra, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (pool != nullptr) {
+            if (lv_mem_add_pool(pool, extra) == nullptr) {
+                heap_caps_free(pool);
+                ESP_LOGW(TAG, "LVGL PSRAM pool rejected, keep builtin pool only");
+            } else {
+                ESP_LOGI(TAG, "Added %uKB LVGL pool in PSRAM", (unsigned)(extra / 1024));
+            }
+        } else {
+            ESP_LOGW(TAG, "No PSRAM left for extra LVGL pool");
+        }
+#endif
     }
 #endif
 

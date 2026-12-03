@@ -22,6 +22,11 @@ volatile unsigned g_alphapi_ws_disc = 0;
 volatile unsigned g_alphapi_ws_conn = 0;
 char g_alphapi_ws_log[8][20] = {};
 volatile unsigned g_alphapi_ws_log_n = 0;
+/* 2026-12-03 连接失败定位：把 OpenAudioChannel 的失败原因写进 /status，
+   因为本机 USB-CDC 控制台抓不到 app 日志。step: 0 未开始 1 建对象失败
+   2 Connect 失败 3 等 hello 超时 4 已连上。 */
+char g_alphapi_ws_err[128] = {};
+volatile unsigned g_alphapi_ws_step = 0;
 }
 
 WebsocketProtocol::WebsocketProtocol() { event_group_handle_ = xEventGroupCreate(); }
@@ -103,6 +108,8 @@ bool WebsocketProtocol::OpenAudioChannel() {
     websocket_ = network->CreateWebSocket(1);
     if (websocket_ == nullptr) {
         ESP_LOGE(TAG, "Failed to create websocket");
+        g_alphapi_ws_step = 1;
+        snprintf(g_alphapi_ws_err, sizeof(g_alphapi_ws_err), "create_ws_null");
         return false;
     }
 
@@ -193,8 +200,12 @@ bool WebsocketProtocol::OpenAudioChannel() {
     });
 
     ESP_LOGI(TAG, "Connecting to websocket server: %s with version: %d", url.c_str(), version_);
+    snprintf(g_alphapi_ws_err, sizeof(g_alphapi_ws_err), "url=%.70s", url.c_str());
     if (auto connected = websocket_->Connect(url.c_str()); !connected) {
         ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
+                 connected.error().ToString().c_str());
+        g_alphapi_ws_step = 2;
+        snprintf(g_alphapi_ws_err, sizeof(g_alphapi_ws_err), "%.120s",
                  connected.error().ToString().c_str());
         SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
         return false;
@@ -212,12 +223,16 @@ bool WebsocketProtocol::OpenAudioChannel() {
                             pdFALSE, pdMS_TO_TICKS(10000));
     if (!(bits & WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT)) {
         ESP_LOGE(TAG, "Failed to receive server hello");
+        g_alphapi_ws_step = 3;
+        snprintf(g_alphapi_ws_err, sizeof(g_alphapi_ws_err), "server_hello_timeout");
         SetError(Lang::Strings::SERVER_TIMEOUT);
         return false;
     }
 
     if (on_audio_channel_opened_ != nullptr) {
         g_alphapi_ws_conn = g_alphapi_ws_conn + 1;
+        g_alphapi_ws_step = 4;
+        snprintf(g_alphapi_ws_err, sizeof(g_alphapi_ws_err), "ok");
         on_audio_channel_opened_();
     }
 

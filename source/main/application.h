@@ -153,6 +153,9 @@ private:
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
     int clock_ticks_ = 0;
     TaskHandle_t activation_task_handle_ = nullptr;
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    bool chat_requested_during_activation_ = false;
+#endif
 
 
     // Event handlers

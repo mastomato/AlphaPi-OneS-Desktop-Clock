@@ -1,6 +1,7 @@
 #include "alphapi_weather.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,26 @@ extern volatile unsigned g_alphapi_dbg_enc_err;
 extern volatile unsigned g_alphapi_dbg_sq;
 extern volatile unsigned g_alphapi_dbg_drop;
 extern volatile unsigned g_alphapi_mic_timeout;
+// WebSocket 建链失败原因（2026-12-03）：串口拿不到 app 日志，只能靠 /status。
+extern char g_alphapi_ws_err[128];
+extern volatile unsigned g_alphapi_ws_step;
+// 键位与协议诊断（2026-12-03）
+extern volatile unsigned g_alphapi_key_n;
+extern volatile int g_alphapi_key_page;
+extern volatile int g_alphapi_key_built;
+extern volatile int g_alphapi_key_idx;
+extern volatile unsigned g_alphapi_proto_kind;
+extern volatile unsigned g_alphapi_toggle_n;
+extern char g_alphapi_ota_err[128];
+extern volatile unsigned g_alphapi_ota_retry;
+extern std::atomic<int> g_alphapi_activation_stage;
+extern "C" int AlphapiDeskBootState();
+extern "C" bool AlphapiDeskSfxReady();
+extern "C" unsigned AlphapiDeskSfxAssetPlays();
+extern "C" unsigned AlphapiDeskSfxPcmBytes();
+extern "C" unsigned AlphapiDeskSfxWriteFailures();
+extern "C" unsigned AlphapiDeskSfxQueued();
+extern "C" unsigned AlphapiDeskSfxDequeued();
 
 namespace {
 
@@ -588,6 +609,16 @@ code{color:#ffd27a}.err{color:#ff9a8a}.ok{color:#9be59b}
 .ap{padding:6px 10px;border:1px solid #2a3c5a;border-radius:7px;background:#0e1420;color:#b8c4d6;font-size:13px;cursor:pointer}
 .ap:hover{border-color:#8fe3f0;color:#8fe3f0}
 .pill{display:inline-block;padding:2px 8px;border-radius:6px;background:#1b2b46;color:#8fe3f0;font-size:12px}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 4px;padding:12px 14px;border-radius:12px;background:#0e1420;border:1px solid #2a3c5a}
+.sw .txt{font-size:14px;color:#f5f7ff}
+.sw .txt small{display:block;letter-spacing:0;color:#7186a0;margin-top:3px}
+.sw input{display:none}
+.sw .track{position:relative;flex:0 0 50px;height:26px;border-radius:13px;background:#27395a;transition:background .15s}
+.sw .knob{position:absolute;top:3px;left:4px;width:20px;height:20px;border-radius:50%;background:#7186a0;transition:left .15s,background .15s}
+.sw input:checked + .track{background:#8fe3f0}
+.sw input:checked + .track .knob{left:26px;background:#0e1420}
+.ipbox{margin-top:10px;padding:10px 12px;border-radius:10px;background:#0e1420;border:1px solid #2a3c5a;font-size:13px;color:#93aac6;line-height:1.9}
+.ipbox b{color:#ffd27a;font-weight:500}
 [hidden]{display:none!important}
 </style></head><body>
 <small>ALPHAPI · ONE S DESKTOP</small><h1>AlphaPi One S 设置</h1>
@@ -600,9 +631,10 @@ code{color:#ffd27a}.err{color:#ff9a8a}.ok{color:#9be59b}
 )HTML";
 
 const char kHtmlTail[] = R"HTML(<div class="small">
-<p><b>配网说明</b>：正常联网时直接在本页改 Wi-Fi；进配网模式后，手机/电脑连上设备热点，
-浏览器打开 <code>http://192.168.4.1/</code>，看到的仍是本页。
-也可以在设备上长按 A 键 3 秒进 / 出配网模式。</p>
+<p><b>配网说明</b>：正常联网时直接在本页改 Wi-Fi；打开上方「热点开关」后，手机/电脑连上设备热点，
+浏览器打开 <code>http://192.168.4.1/</code>，看到的仍是本页。</p>
+<p><b>设备上的操作</b>（与 4合1 固件一致）：主页长按 A 进配网页，配网页里短按 A 开关热点，
+长按 A 回主页；主页短按 A 进小智、B 进游戏、C 进节拍器、D 进计时目录。</p>
 <p><b>天气说明</b>：保存位置后会立即重新拉取天气，不需要重启；屏幕右上角的
 IP 提示会自动消失。以后忘了设备 IP，可点下面按钮让屏幕临时再显示 60 秒：<br>
 <a class="btn btn2" href="/showip">在屏幕上重新显示 IP</a></p>
@@ -663,26 +695,41 @@ esp_err_t RootHandler(httpd_req_t* req) {
     const bool ap_mode = wifi.IsConfigMode();
     const std::string cur_ssid = wifi.GetSsid();
     const std::string ap_ssid = ap_mode ? wifi.GetApSsid() : std::string();
-    char esc_cur[96] = {}, esc_ap[96] = {};
+    char esc_cur[96] = {};
     HtmlEscape(cur_ssid.c_str(), esc_cur, sizeof(esc_cur));
-    HtmlEscape(ap_ssid.c_str(), esc_ap, sizeof(esc_ap));
 
     httpd_resp_sendstr_chunk(req, "<section id=\"tab-wifi\"><div class=\"card\"><h2>① Wi-Fi 配网</h2>");
+
+    /* 热点开关：照 4合1 配网页的版面——一行开关、一行状态、一行地址。
+     * 开关直接走 /wifi/mode（GET），点击即切换，不需要额外的 JS 接口。 */
+    char esc_ap_name[96] = {};
+    HtmlEscape(ap_ssid.empty() ? "AlphaPi" : ap_ssid.c_str(), esc_ap_name, sizeof(esc_ap_name));
+    std::snprintf(buf, sizeof(buf),
+                  "<label class=\"sw\"><span class=\"txt\">热点开关"
+                  "<small>%s · 无需密码</small></span>"
+                  "<input type=\"checkbox\" id=\"apSw\"%s "
+                  "onchange=\"location.href='/wifi/mode?enter='+(this.checked?1:0)\">"
+                  "<span class=\"track\"><span class=\"knob\"></span></span></label>",
+                  esc_ap_name, ap_mode ? " checked" : "");
+    httpd_resp_sendstr_chunk(req, buf);
+
     if (ap_mode) {
         std::snprintf(buf, sizeof(buf),
-                      "<div class=\"small\"><span class=\"pill\">配网模式</span> 设备热点 <b>%s</b><br>"
-                      "配网地址 <code>http://192.168.4.1/</code> —— 你正在看的这个页面</div>",
-                      esc_ap);
+                      "<div class=\"ipbox\">状态：<b>热点已开启</b>，手机连上 <b>%s</b> 后打开下面的地址<br>"
+                      "配网地址 <b>http://192.168.4.1/</b> —— 你正在看的这个页面</div>",
+                      esc_ap_name);
     } else if (has_ip) {
         std::snprintf(buf, sizeof(buf),
-                      "<div class=\"small\"><span class=\"pill\">已联网</span> 当前网络 <b>%s</b><br>"
-                      "设备地址 <code>http://%s/</code> · 配网模式地址 <code>http://192.168.4.1/</code></div>",
+                      "<div class=\"ipbox\">状态：<b>热点已关闭</b>，设备在用家庭网络<br>"
+                      "已连接 <b>%s</b><br>设备地址 <b>http://%s/</b><br>"
+                      "配网地址 <b>http://192.168.4.1/</b>（需先打开热点）</div>",
                       esc_cur[0] != '\0' ? esc_cur : "（未知）", ip);
     } else {
         std::snprintf(buf, sizeof(buf),
-                      "<div class=\"small\"><span class=\"pill\">未联网</span> 设备尚未取得 IP，"
-                      "可直接填下面的 Wi-Fi 信息，或在设备上长按 A 键 3 秒进配网模式<br>"
-                      "配网地址 <code>http://192.168.4.1/</code></div>");
+                      "<div class=\"ipbox\">状态：<b>热点已关闭 / 尚未联网</b><br>"
+                      "打开上面的热点开关，手机连上 <b>%s</b> 后访问 <b>http://192.168.4.1/</b><br>"
+                      "也可以直接在设备上长按 A 进配网页。</div>",
+                      esc_ap_name);
     }
     httpd_resp_sendstr_chunk(req, buf);
 
@@ -717,9 +764,8 @@ esp_err_t RootHandler(httpd_req_t* req) {
         "<input name=\"password\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\">"
         "<button type=\"submit\">保存并连接</button></form>");
 
-    httpd_resp_sendstr_chunk(req, ap_mode
-        ? "<a class=\"btn btn2\" href=\"/wifi/mode?enter=0\">退出配网模式并重新联网</a></div></section>"
-        : "<a class=\"btn btn2\" href=\"/wifi/mode?enter=1\">进入配网模式（开热点）</a></div></section>");
+    // 热点的开关就是上面那个 switch，这里不再重复放两个入口按钮
+    httpd_resp_sendstr_chunk(req, "</div></section>");
 
     /* ===== ② 天气位置设置 ===== */
     httpd_resp_sendstr_chunk(req, "<section id=\"tab-weather\" hidden>");
@@ -997,11 +1043,19 @@ esp_err_t CaptiveHandler(httpd_req_t* req) {
 esp_err_t StatusHandler(httpd_req_t* req) {
     wifi_ap_record_t ap{};
     const bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-    char body[768];
+    char body[1440];
     std::snprintf(body, sizeof(body),
-        "{\"build\":\"wifi-history-diag-20261120\",\"state\":%d,"
+        "{\"build\":\"crash-diag-20261203i\",\"state\":%d,"
         "\"uptime_s\":%lld,\"wifi_connected\":%s,\"rssi\":%d,"
         "\"heap\":%u,\"iram_free\":%u,\"iram_maxblk\":%u,"
+        "\"reset\":%d,\"iram_min\":%u,"
+        "\"wsstep\":%u,\"wserr\":\"%s\","
+        "\"proto\":%u,\"toggle\":%u,"
+        "\"activation_stage\":%d,\"otaretry\":%u,\"otaerr\":\"%s\","
+        "\"desk_boot\":%d,\"desk_sfx_ready\":%s,\"desk_sfx_asset_plays\":%u,"
+        "\"desk_sfx_pcm_bytes\":%u,\"desk_sfx_write_failures\":%u,"
+        "\"desk_sfx_queued\":%u,\"desk_sfx_dequeued\":%u,"
+        "\"keyn\":%u,\"keypage\":%d,\"keybuilt\":%d,\"keyidx\":%d,"
         "\"audio\":{\"read_calls\":%u,\"encode_queue\":%u,\"encoded\":%u,"
         "\"encode_errors\":%u,\"send_queue\":%u,\"drops\":%u,\"mic_timeouts\":%u}}",
         static_cast<int>(Application::GetInstance().GetDeviceState()),
@@ -1010,6 +1064,26 @@ esp_err_t StatusHandler(httpd_req_t* req) {
         static_cast<unsigned>(esp_get_free_heap_size()),
         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+        static_cast<int>(esp_reset_reason()),
+        static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+        static_cast<unsigned>(g_alphapi_ws_step),
+        g_alphapi_ws_err[0] ? g_alphapi_ws_err : "-",
+        static_cast<unsigned>(g_alphapi_proto_kind),
+        static_cast<unsigned>(g_alphapi_toggle_n),
+        g_alphapi_activation_stage.load(std::memory_order_relaxed),
+        static_cast<unsigned>(g_alphapi_ota_retry),
+        g_alphapi_ota_err[0] ? g_alphapi_ota_err : "-",
+        AlphapiDeskBootState(),
+        AlphapiDeskSfxReady() ? "true" : "false",
+        AlphapiDeskSfxAssetPlays(),
+        AlphapiDeskSfxPcmBytes(),
+        AlphapiDeskSfxWriteFailures(),
+        AlphapiDeskSfxQueued(),
+        AlphapiDeskSfxDequeued(),
+        static_cast<unsigned>(g_alphapi_key_n),
+        static_cast<int>(g_alphapi_key_page),
+        static_cast<int>(g_alphapi_key_built),
+        static_cast<int>(g_alphapi_key_idx),
         static_cast<unsigned>(g_alphapi_dbg_rad), static_cast<unsigned>(g_alphapi_dbg_eq),
         static_cast<unsigned>(g_alphapi_dbg_enc_ok), static_cast<unsigned>(g_alphapi_dbg_enc_err),
         static_cast<unsigned>(g_alphapi_dbg_sq), static_cast<unsigned>(g_alphapi_dbg_drop),

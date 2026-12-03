@@ -228,6 +228,12 @@ void AudioService::Stop() {
 }
 
 bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples) {
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    // Let a waiting playback task take the UART between microphone reads.
+    if (half_duplex_writers_waiting_.load() != 0) return false;
+    std::unique_lock<std::mutex> audio_lock(half_duplex_audio_mutex_, std::try_to_lock);
+    if (!audio_lock) return false;
+#endif
     g_alphapi_dbg_rad = g_alphapi_dbg_rad + 1;
     if (!codec_->input_enabled()) {
         esp_timer_stop(audio_power_timer_);
@@ -377,6 +383,9 @@ void AudioService::AudioOutputTask() {
         audio_queue_cv_.notify_all();
         lock.unlock();
 
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+        auto audio_lock = LockHalfDuplexAudio();
+#endif
         if (!codec_->output_enabled()) {
             esp_timer_stop(audio_power_timer_);
             esp_timer_start_periodic(audio_power_timer_, AUDIO_POWER_CHECK_INTERVAL_MS * 1000);
@@ -388,6 +397,9 @@ void AudioService::AudioOutputTask() {
         }
 
         codec_->OutputData(task.pcm);
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+        audio_lock.unlock();
+#endif
 
         /* Update the last output time */
         last_output_time_ = std::chrono::steady_clock::now();

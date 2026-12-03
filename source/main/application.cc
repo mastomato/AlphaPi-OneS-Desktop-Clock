@@ -15,13 +15,33 @@
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <freertos/idf_additions.h>
 #include <model_path.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
+#include <atomic>
 #include <cstring>
 #include <limits>
 
 #define TAG "Application"
+
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+/* 板级入口：把桌面工具页的初始化推迟到激活完成之后（见 desk_app.cc）。
+   目的：启动早期不要占掉激活任务需要的 8KB 连续内部内存。 */
+extern "C" void AlphapiDeskStart();
+#endif
+
+/* 2026-12-03 激活链路诊断（串口抓不到 app 日志，统一走 /status）：
+   proto   0=protocol_ 为空 1=MQTT 2=WebSocket 3=OTA 没给配置走了 MQTT 兜底
+   toggle  对话事件被主循环处理的次数
+   otaretry/otaerr  CheckVersion 的失败次数与原因 */
+volatile unsigned g_alphapi_proto_kind = 0;
+volatile unsigned g_alphapi_toggle_n = 0;
+char g_alphapi_ota_err[128] = {};
+volatile unsigned g_alphapi_ota_retry = 0;
+// 0: waiting for network, 1: creating task, 2: assets, 3: OTA, 4: protocol,
+// 5: activation completion handled, -1: task creation failed.
+std::atomic<int> g_alphapi_activation_stage{0};
 
 Application::Application() : notify_player_(audio_service_) {
     event_group_ = xEventGroupCreate();
@@ -302,6 +322,14 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
             clock_ticks_++;
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+            const int stage = g_alphapi_activation_stage.load(std::memory_order_relaxed);
+            const auto state = GetDeviceState();
+            if ((stage == 5 && state == kDeviceStateIdle) ||
+                (stage == -1 && (state == kDeviceStateActivating || state == kDeviceStateIdle))) {
+                AlphapiDeskStart();
+            }
+#endif
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
 
@@ -327,7 +355,8 @@ void Application::HandleNetworkConnectedEvent() {
             return;
         }
 
-        xTaskCreate(
+        g_alphapi_activation_stage.store(1, std::memory_order_relaxed);
+        BaseType_t created = xTaskCreate(
             [](void* arg) {
                 Application* app = static_cast<Application*>(arg);
                 app->ActivationTask();
@@ -335,6 +364,10 @@ void Application::HandleNetworkConnectedEvent() {
                 vTaskDelete(NULL);
             },
             "activation", 4096 * 2, this, 2, &activation_task_handle_);
+        if (created != pdPASS) {
+            g_alphapi_activation_stage.store(-1, std::memory_order_relaxed);
+            ESP_LOGE(TAG, "Failed to create activation task");
+        }
     }
 
     // Update the status bar immediately to show the network state
@@ -382,6 +415,15 @@ void Application::HandleActivationDoneEvent() {
     ota_.reset();
     auto& board = Board::GetInstance();
     board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+    g_alphapi_activation_stage.store(5, std::memory_order_relaxed);
+
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    if (chat_requested_during_activation_) {
+        chat_requested_during_activation_ = false;
+        ToggleChatState();
+        return;
+    }
+#endif
 
     if (!has_error) {
         Schedule([this]() {
@@ -392,16 +434,14 @@ void Application::HandleActivationDoneEvent() {
 }
 
 void Application::ActivationTask() {
-    // Create OTA object for activation process
+    g_alphapi_activation_stage.store(2, std::memory_order_relaxed);
     ota_ = std::make_unique<Ota>();
-
-    // Check for new assets version
     CheckAssetsVersion();
 
-    // Check for new firmware version
+    g_alphapi_activation_stage.store(3, std::memory_order_relaxed);
     CheckNewVersion();
 
-    // Initialize the protocol
+    g_alphapi_activation_stage.store(4, std::memory_order_relaxed);
     InitializeProtocol();
 
     // Signal completion to main loop
@@ -502,6 +542,9 @@ void Application::CheckNewVersion() {
             }
 
             const auto& err = check.error();
+            g_alphapi_ota_retry = retry_count;
+            snprintf(g_alphapi_ota_err, sizeof(g_alphapi_ota_err), "%.110s",
+                     err.ToString().c_str());
             char error_message[160];
             int error_message_length =
                 snprintf(error_message, sizeof(error_message), "%s", err.ToString().c_str());
@@ -575,6 +618,7 @@ void Application::CheckNewVersion() {
 }
 
 void Application::InitializeProtocol() {
+    g_alphapi_proto_kind = 0;
     auto& board = Board::GetInstance();
     auto display = board.GetDisplay();
     auto codec = board.GetAudioCodec();
@@ -583,11 +627,14 @@ void Application::InitializeProtocol() {
 
     if (ota_->HasMqttConfig()) {
         protocol_ = std::make_unique<MqttProtocol>();
+        g_alphapi_proto_kind = 1;
     } else if (ota_->HasWebsocketConfig()) {
         protocol_ = std::make_unique<WebsocketProtocol>();
+        g_alphapi_proto_kind = 2;
     } else {
         ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
         protocol_ = std::make_unique<MqttProtocol>();
+        g_alphapi_proto_kind = 3;   // 3 = 没配置，兜底成 MQTT
     }
 
     protocol_->OnConnected([this]() { DismissAlert(); });
@@ -820,7 +867,21 @@ void Application::StartListening() { xEventGroupSetBits(event_group_, MAIN_EVENT
 void Application::StopListening() { xEventGroupSetBits(event_group_, MAIN_EVENT_STOP_LISTENING); }
 
 void Application::HandleToggleChatEvent() {
+    g_alphapi_toggle_n = g_alphapi_toggle_n + 1;
     auto state = GetDeviceState();
+
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    const int activation_stage = g_alphapi_activation_stage.load(std::memory_order_relaxed);
+    if ((state == kDeviceStateActivating || state == kDeviceStateIdle) &&
+        activation_stage >= 1 && activation_stage <= 4) {
+        chat_requested_during_activation_ = true;
+        return;
+    }
+    if (state == kDeviceStateActivating && activation_stage == -1) {
+        ESP_LOGW(TAG, "Chat unavailable: activation task creation failed");
+        return;
+    }
+#endif
 
     if (state == kDeviceStateNotifying) {
         StopNotification();
