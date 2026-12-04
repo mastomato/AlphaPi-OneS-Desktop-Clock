@@ -23,6 +23,7 @@ volatile unsigned g_alphapi_dbg_sq       = 0;  /* ★ 推入"待发送包队列"
 volatile unsigned g_alphapi_dbg_lastpcm  = 0;  /* 最近一次实际 PCM 样本数 */
 volatile unsigned g_alphapi_dbg_framesz  = 0;  /* 编码器期望的样本数 */
 /* ★ 播放（下行）环节埋点：定位"说到一半就停" */
+std::atomic<unsigned> g_alphapi_decode_queue_full{0};
 volatile unsigned g_alphapi_dlib_in      = 0;  /* 进入解码循环取到的包数 */
 volatile unsigned g_alphapi_dlib_ok      = 0;  /* opus 解码成功数 */
 volatile unsigned g_alphapi_dlib_err     = 0;  /* opus 解码失败数 */
@@ -685,6 +686,7 @@ bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> pa
                        audio_decode_queue_.size() < MAX_DECODE_PACKETS_IN_QUEUE;
             });
         } else {
+            g_alphapi_decode_queue_full.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
     }

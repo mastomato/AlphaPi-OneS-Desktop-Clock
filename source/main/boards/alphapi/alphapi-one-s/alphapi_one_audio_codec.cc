@@ -753,6 +753,7 @@ bool AlphaPiOneAudioCodec::WriteAudioFlow(uint8_t addr, const uint8_t* data, siz
             /* 7ms 固定节流试验失败（实测死机/更差），已撤。
              * DispatchFrame 的 ack 往返本身提供节流。 */
         } else {
+            g_alphapi_audio_retry = g_alphapi_audio_retry + 1;
             if (++stalls > 100) {
                 return false;
             }

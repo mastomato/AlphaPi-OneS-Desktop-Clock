@@ -17,6 +17,8 @@
 #include <esp_http_server.h>
 #include <esp_log.h>
 #include <esp_netif.h>
+#include <esp_rom_sys.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <nvs_flash.h>
 #include <esp_wifi.h>
@@ -31,6 +33,10 @@
 #include "wifi_board.h"
 #include "wifi_manager.h"
 
+extern "C" uint32_t AlphapiPreviousIdleCheckpoint();
+extern "C" int AlphapiPreviousPanicKind();
+extern "C" uint32_t AlphapiPreviousPanicPc();
+
 // Existing audio counters are sampled only; the audio path stays unchanged.
 extern volatile unsigned g_alphapi_dbg_rad;
 extern volatile unsigned g_alphapi_dbg_eq;
@@ -39,6 +45,17 @@ extern volatile unsigned g_alphapi_dbg_enc_err;
 extern volatile unsigned g_alphapi_dbg_sq;
 extern volatile unsigned g_alphapi_dbg_drop;
 extern volatile unsigned g_alphapi_mic_timeout;
+extern std::atomic<unsigned> g_alphapi_decode_queue_full;
+extern volatile unsigned g_alphapi_rx_ok;
+extern volatile unsigned g_alphapi_rx_gap;
+extern volatile unsigned g_alphapi_rx_dup;
+extern volatile unsigned g_alphapi_dlib_in;
+extern volatile unsigned g_alphapi_dlib_err;
+extern volatile unsigned g_alphapi_dlib_drop;
+extern volatile unsigned g_alphapi_dlib_out;
+extern volatile uint32_t g_alphapi_audio_tx_bytes;
+extern volatile uint32_t g_alphapi_audio_retry;
+extern volatile uint32_t g_alphapi_audio_fail;
 // WebSocket 建链失败原因（2026-12-03）：串口拿不到 app 日志，只能靠 /status。
 extern char g_alphapi_ws_err[128];
 extern volatile unsigned g_alphapi_ws_step;
@@ -1043,12 +1060,15 @@ esp_err_t CaptiveHandler(httpd_req_t* req) {
 esp_err_t StatusHandler(httpd_req_t* req) {
     wifi_ap_record_t ap{};
     const bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-    char body[1440];
+    const auto previous_checkpoint = AlphapiPreviousIdleCheckpoint();
+    char body[1536];
     std::snprintf(body, sizeof(body),
-        "{\"build\":\"crash-diag-20261203i\",\"state\":%d,"
+        "{\"build\":\"crash-diag-20261203m\",\"state\":%d,"
         "\"uptime_s\":%lld,\"wifi_connected\":%s,\"rssi\":%d,"
         "\"heap\":%u,\"iram_free\":%u,\"iram_maxblk\":%u,"
         "\"reset\":%d,\"iram_min\":%u,"
+        "\"reset_raw\":%d,\"previous_tick_s\":%u,\"previous_tick_phase\":%u,"
+        "\"previous_panic_kind\":%d,\"previous_panic_pc\":\"0x%08x\","
         "\"wsstep\":%u,\"wserr\":\"%s\","
         "\"proto\":%u,\"toggle\":%u,"
         "\"activation_stage\":%d,\"otaretry\":%u,\"otaerr\":\"%s\","
@@ -1057,7 +1077,11 @@ esp_err_t StatusHandler(httpd_req_t* req) {
         "\"desk_sfx_queued\":%u,\"desk_sfx_dequeued\":%u,"
         "\"keyn\":%u,\"keypage\":%d,\"keybuilt\":%d,\"keyidx\":%d,"
         "\"audio\":{\"read_calls\":%u,\"encode_queue\":%u,\"encoded\":%u,"
-        "\"encode_errors\":%u,\"send_queue\":%u,\"drops\":%u,\"mic_timeouts\":%u}}",
+        "\"encode_errors\":%u,\"send_queue\":%u,\"drops\":%u,\"mic_timeouts\":%u},"
+        "\"playback\":{\"udp_rx\":%u,\"udp_gap_events\":%u,\"udp_old\":%u,"
+        "\"decode_in\":%u,\"queue_full\":%u,\"decode_errors\":%u,"
+        "\"decode_cancelled\":%u,\"output_frames\":%u,\"n32_bytes\":%u,"
+        "\"n32_retries\":%u,\"n32_errors\":%u}}",
         static_cast<int>(Application::GetInstance().GetDeviceState()),
         static_cast<long long>(esp_timer_get_time() / 1000000),
         connected ? "true" : "false", connected ? static_cast<int>(ap.rssi) : 0,
@@ -1066,6 +1090,11 @@ esp_err_t StatusHandler(httpd_req_t* req) {
         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
         static_cast<int>(esp_reset_reason()),
         static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+        static_cast<int>(esp_rom_get_reset_reason(0)),
+        static_cast<unsigned>(previous_checkpoint >> 4),
+        static_cast<unsigned>(previous_checkpoint & 0xf),
+        AlphapiPreviousPanicKind(),
+        static_cast<unsigned>(AlphapiPreviousPanicPc()),
         static_cast<unsigned>(g_alphapi_ws_step),
         g_alphapi_ws_err[0] ? g_alphapi_ws_err : "-",
         static_cast<unsigned>(g_alphapi_proto_kind),
@@ -1087,7 +1116,18 @@ esp_err_t StatusHandler(httpd_req_t* req) {
         static_cast<unsigned>(g_alphapi_dbg_rad), static_cast<unsigned>(g_alphapi_dbg_eq),
         static_cast<unsigned>(g_alphapi_dbg_enc_ok), static_cast<unsigned>(g_alphapi_dbg_enc_err),
         static_cast<unsigned>(g_alphapi_dbg_sq), static_cast<unsigned>(g_alphapi_dbg_drop),
-        static_cast<unsigned>(g_alphapi_mic_timeout));
+        static_cast<unsigned>(g_alphapi_mic_timeout),
+        static_cast<unsigned>(g_alphapi_rx_ok),
+        static_cast<unsigned>(g_alphapi_rx_gap),
+        static_cast<unsigned>(g_alphapi_rx_dup),
+        static_cast<unsigned>(g_alphapi_dlib_in),
+        g_alphapi_decode_queue_full.load(std::memory_order_relaxed),
+        static_cast<unsigned>(g_alphapi_dlib_err),
+        static_cast<unsigned>(g_alphapi_dlib_drop),
+        static_cast<unsigned>(g_alphapi_dlib_out),
+        static_cast<unsigned>(g_alphapi_audio_tx_bytes),
+        static_cast<unsigned>(g_alphapi_audio_retry),
+        static_cast<unsigned>(g_alphapi_audio_fail));
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, body);

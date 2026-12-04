@@ -199,13 +199,16 @@ void LvglGif::NextFrame() {
 
     // Get next frame
     int has_next = gd_get_frame(gif_);
-    if (has_next == 0) {
-        // Animation truly finished (non-infinite loop)
+    if (has_next <= 0) {
         playing_ = false;
         if (timer_) {
             lv_timer_pause(timer_);
         }
-        ESP_LOGD(TAG, "GIF animation completed");
+        if (has_next < 0) {
+            ESP_LOGW(TAG, "GIF animation stopped after a decode error");
+        } else {
+            ESP_LOGD(TAG, "GIF animation completed");
+        }
         return;
     }
 

@@ -15,6 +15,10 @@
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_attr.h>
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+#include <esp_private/panic_internal.h>
+#endif
 #include <freertos/idf_additions.h>
 #include <model_path.h>
 #include <arpa/inet.h>
@@ -29,6 +33,55 @@
 /* 板级入口：把桌面工具页的初始化推迟到激活完成之后（见 desk_app.cc）。
    目的：启动早期不要占掉激活任务需要的 8KB 连续内部内存。 */
 extern "C" void AlphapiDeskStart();
+
+namespace {
+constexpr uint32_t kIdleCheckpointMagic = 0xa7000000;
+RTC_NOINIT_ATTR volatile uint32_t idle_checkpoint;
+uint32_t previous_idle_checkpoint = 0;
+constexpr uint32_t kPanicRecordMagic = 0xa11fa000;
+RTC_NOINIT_ATTR volatile uint32_t panic_record_tag;
+RTC_NOINIT_ATTR volatile uint32_t panic_record_pc;
+int previous_panic_kind = -1;
+uint32_t previous_panic_pc = 0;
+
+enum class IdleCheckpoint : uint32_t {
+    DeskStart = 1,
+    StatusBar = 2,
+    HeapStats = 3,
+    TickDone = 4,
+};
+
+void MarkIdleCheckpoint(IdleCheckpoint phase) {
+    const auto seconds = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+    // Store the timestamp and phase together in one aligned RTC word.
+    idle_checkpoint = kIdleCheckpointMagic | ((seconds & 0xfffff) << 4) |
+                      static_cast<uint32_t>(phase);
+}
+}  // namespace
+
+extern "C" uint32_t AlphapiPreviousIdleCheckpoint() {
+    return previous_idle_checkpoint;
+}
+
+extern "C" int AlphapiPreviousPanicKind() {
+    return previous_panic_kind;
+}
+
+extern "C" uint32_t AlphapiPreviousPanicPc() {
+    return previous_panic_pc;
+}
+
+extern "C" void __real_esp_panic_handler(panic_info_t* info);
+
+extern "C" void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t* info) {
+    // Record the first panic before ESP-IDF prints to the USB console.
+    if ((panic_record_tag & 0xfffffff0) != kPanicRecordMagic) {
+        panic_record_pc = reinterpret_cast<uintptr_t>(info->addr);
+        const auto kind = g_panic_abort ? PANIC_EXCEPTION_ABORT : info->exception;
+        panic_record_tag = kPanicRecordMagic | static_cast<uint32_t>(kind);
+    }
+    __real_esp_panic_handler(info);
+}
 #endif
 
 /* 2026-12-03 激活链路诊断（串口抓不到 app 日志，统一走 /status）：
@@ -81,6 +134,23 @@ Application::~Application() {
 bool Application::SetDeviceState(DeviceState state) { return state_machine_.TransitionTo(state); }
 
 void Application::Initialize() {
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+    const auto retained = idle_checkpoint;
+    const auto reset_reason = esp_reset_reason();
+    if (reset_reason != ESP_RST_POWERON && reset_reason != ESP_RST_BROWNOUT &&
+        (retained & 0xff000000) == kIdleCheckpointMagic) {
+        previous_idle_checkpoint = retained & 0x00ffffff;
+    }
+    idle_checkpoint = 0;
+    const uint32_t panic_tag = panic_record_tag;
+    if ((reset_reason == ESP_RST_PANIC || reset_reason == ESP_RST_WDT ||
+         reset_reason == ESP_RST_INT_WDT || reset_reason == ESP_RST_TASK_WDT) &&
+        (panic_tag & 0xfffffff0) == kPanicRecordMagic) {
+        previous_panic_kind = static_cast<int>(panic_tag & 0xf);
+        previous_panic_pc = panic_record_pc;
+    }
+    panic_record_tag = 0;
+#endif
     auto& board = Board::GetInstance();
     SetDeviceState(kDeviceStateStarting);
 
@@ -327,18 +397,26 @@ void Application::Run() {
             const auto state = GetDeviceState();
             if ((stage == 5 && state == kDeviceStateIdle) ||
                 (stage == -1 && (state == kDeviceStateActivating || state == kDeviceStateIdle))) {
+                MarkIdleCheckpoint(IdleCheckpoint::DeskStart);
                 AlphapiDeskStart();
             }
+            MarkIdleCheckpoint(IdleCheckpoint::StatusBar);
 #endif
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
 
             // Print debug info every 10 seconds
             if (clock_ticks_ % 10 == 0) {
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+                MarkIdleCheckpoint(IdleCheckpoint::HeapStats);
+#endif
                 SystemInfo::PrintHeapStats();
                 // SystemInfo::PrintTaskList();
                 // SystemInfo::PrintTaskCpuUsage(pdMS_TO_TICKS(1000));
             }
+#if CONFIG_BOARD_TYPE_ALPHAPI_ONE_S
+            MarkIdleCheckpoint(IdleCheckpoint::TickDone);
+#endif
         }
     }
 }

@@ -1136,6 +1136,9 @@ idf_component_register(SRCS ${SOURCES}
 # dialect; pin the baseline so main/ does not depend on it.
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
+    if(CONFIG_BOARD_TYPE_ALPHAPI_ONE_S)
+        target_link_options(${COMPONENT_LIB} INTERFACE "LINKER:--wrap=esp_panic_handler")
+    endif()
 endif()
 
 # Use target_compile_definitions to define the reported board identity

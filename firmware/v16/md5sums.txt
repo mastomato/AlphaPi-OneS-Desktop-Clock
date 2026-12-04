@@ -10,6 +10,6 @@
 ebaf808bf6e0c3475d26392aad00603f *bootloader.bin
 4fad1f9e5bdedad713be681825c1f2a9 *partition-table.bin
 84d04c9d6cc8ef35bf825d51a5277699 *ota_data_initial.bin
-8e5d0dc617a515e60c45eeaea1f67332 *xiaozhi.bin
+beb86c8a11439679c2c850e6191404c2 *xiaozhi.bin
 f0e18da34e60d0a486ab56d34b304d0c *radio.bin
 bf48214a84c7a0e3f48b7c5f66a410f3 *generated_assets.bin

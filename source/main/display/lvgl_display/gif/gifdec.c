@@ -633,14 +633,18 @@ read_image(gd_GIF * gif)
     int interlace;
 
     /* Image Descriptor. */
-    gif->fx = read_num(gif);
-    gif->fy = read_num(gif);
-    gif->fw = read_num(gif);
-    gif->fh = read_num(gif);
-    if(gif->fx + (uint32_t)gif->fw > gif->width || gif->fy + (uint32_t)gif->fh > gif->height){
+    const uint16_t fx = read_num(gif);
+    const uint16_t fy = read_num(gif);
+    const uint16_t fw = read_num(gif);
+    const uint16_t fh = read_num(gif);
+    if(fw == 0 || fh == 0 || fx + (uint32_t)fw > gif->width || fy + (uint32_t)fh > gif->height) {
         ESP_LOGW(TAG, "Frame coordinates out of image bounds");
         return -1;
     }
+    gif->fx = fx;
+    gif->fy = fy;
+    gif->fw = fw;
+    gif->fh = fh;
     f_gif_read(gif, &fisrz, 1);
     interlace = fisrz & 0x40;
     /* Ignore Sort Flag. */
